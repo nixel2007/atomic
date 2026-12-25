@@ -100,5 +100,13 @@ class MoveReplayTest {
         assertEquals(emptyList(), emptyList<MoveUpdate>().enqueue(late, shown = final))
     }
 
+    @Test
+    fun updateForAGameThatWasLeftIsIgnored() {
+        // given — the player went back to the lobby while GameOver was on its way
+        val late = MoveUpdate(play(Pos(0, 0), Pos(1, 0), Pos(0, 0)), move = null)
+
+        assertEquals(emptyList(), emptyList<MoveUpdate>().enqueue(late, shown = null))
+    }
+
     private fun play(vararg moves: Pos): GameState = moves.fold(start, GameEngine::applyMove)
 }

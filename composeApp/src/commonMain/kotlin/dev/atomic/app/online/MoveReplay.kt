@@ -18,13 +18,15 @@ internal fun ServerMessage.GameUpdated.toMoveUpdate() = MoveUpdate(state, lastMo
 internal fun ServerMessage.GameOver.toMoveUpdate() = MoveUpdate(state, move = null)
 
 /**
- * Adds [update] to the queue of moves to show after [shown]. The server
- * broadcasts moves outside its lock, so an earlier one may arrive after the
- * result; it is dropped, because nothing can follow a finished game.
+ * Adds [update] to the queue of moves to show after [shown], the state on
+ * screen. Two kinds of late messages are dropped:
+ * - for a game the player has already left, when nothing is shown;
+ * - for a move before the result. The server broadcasts moves outside its
+ *   lock, so one may arrive after the result, but can't follow it.
  */
 internal fun List<MoveUpdate>.enqueue(update: MoveUpdate, shown: GameState?): List<MoveUpdate> {
-    val latest = lastOrNull()?.state ?: shown
-    return if (latest?.isOver == true && !update.state.isOver) this else this + update
+    val latest = lastOrNull()?.state ?: shown ?: return this
+    return if (latest.isOver && !update.state.isOver) this else this + update
 }
 
 /**
