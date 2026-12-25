@@ -381,6 +381,54 @@ class GameRouteIntegrationTest {
     }
 
     @Test
+    fun winningMoveIsBroadcastBeforeGameOver() = testApplication {
+        // given — a game one move away from the host's victory, with a spectator
+        application { module() }
+        val wsClient = createClient { install(WebSockets) }
+        val host = wsClient.webSocketSession(urlString = "/game")
+        val guest = wsClient.webSocketSession(urlString = "/game")
+        host.sendMsg(defaultCreateRoom("alice"))
+        val code = host.expectOf<ServerMessage.RoomCreated>().code
+        guest.sendMsg(ClientMessage.JoinRoom(code, "bob"))
+        guest.expectOf<ServerMessage.RoomJoined>()
+        host.expectOf<ServerMessage.PlayerJoined>()
+        host.sendMsg(ClientMessage.SetReady)
+        host.expectOf<ServerMessage.PlayerReady>()
+        guest.expectOf<ServerMessage.PlayerReady>()
+        guest.sendMsg(ClientMessage.SetReady)
+        host.expectOf<ServerMessage.PlayerReady>()
+        guest.expectOf<ServerMessage.PlayerReady>()
+        host.expectOf<ServerMessage.GameStarted>()
+        guest.expectOf<ServerMessage.GameStarted>()
+        host.sendMsg(ClientMessage.MakeMove(Pos(0, 0)))
+        host.expectOf<ServerMessage.GameUpdated>()
+        guest.expectOf<ServerMessage.GameUpdated>()
+        guest.sendMsg(ClientMessage.MakeMove(Pos(1, 0)))
+        host.expectOf<ServerMessage.GameUpdated>()
+        guest.expectOf<ServerMessage.GameUpdated>()
+        val watcher = wsClient.webSocketSession(urlString = "/game")
+        watcher.sendMsg(ClientMessage.WatchRoom(code))
+        watcher.expectOf<ServerMessage.WatchStarted>()
+
+        // when — the host explodes the corner and captures the guest's only atom
+        host.sendMsg(ClientMessage.MakeMove(Pos(0, 0)))
+
+        // then — everyone gets the move itself, so the final cascade can be animated,
+        // followed by the result
+        for (session in listOf(host, guest, watcher)) {
+            val update = session.expectOf<ServerMessage.GameUpdated>()
+            assertEquals(Pos(0, 0), update.lastMove)
+            assertEquals(0, update.bySeat)
+            assertEquals(0, update.state.winner)
+            val over = session.expectOf<ServerMessage.GameOver>()
+            assertEquals(0, over.winnerSeat)
+            assertEquals(update.state, over.state)
+        }
+
+        host.close(); guest.close(); watcher.close()
+    }
+
+    @Test
     fun spectatorCanWatchPreGameLobbyAndSeeGameStart() = testApplication {
         // given — a room that hasn't started yet
         application { module() }

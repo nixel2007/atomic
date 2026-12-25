@@ -43,7 +43,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     steps:
       - name: Install Railway CLI
-        run: curl -fsSL https://railway.com/install.sh | sh
+        # The installer only adds itself to shell profiles, which later steps don't read.
+        run: |
+          curl -fsSL https://railway.com/install.sh | sh
+          echo "$HOME/.railway/bin" >> "$GITHUB_PATH"
       - name: Trigger Railway redeploy
         run: railway redeploy --yes --service ${{ vars.RAILWAY_SERVICE_ID }}
         env:

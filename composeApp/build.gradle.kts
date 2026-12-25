@@ -94,7 +94,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Atomic"
-            packageVersion = "1.0.0"
+            packageVersion = providers.gradleProperty("app.version").get()
             includeAllModules = true
         }
     }
