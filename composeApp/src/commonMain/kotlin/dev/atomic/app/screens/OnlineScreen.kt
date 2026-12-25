@@ -188,7 +188,10 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
                     readySeats = emptySet()
                     val watchState = msg.state
                     stage = Stage.Watching(msg.code, msg.maxSeats, watchState)
-                    if (watchState != null) snapTo(watchState)
+                    if (watchState != null) {
+                        snapTo(watchState)
+                        stage = stageFor(watchState)
+                    }
                 }
                 is ServerMessage.RoomList -> {
                     roomList = msg.rooms
