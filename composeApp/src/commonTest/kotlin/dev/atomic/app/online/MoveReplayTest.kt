@@ -1,0 +1,73 @@
+package dev.atomic.app.online
+
+import dev.atomic.shared.engine.GameEngine
+import dev.atomic.shared.engine.GameSettings
+import dev.atomic.shared.engine.GameState
+import dev.atomic.shared.engine.Player
+import dev.atomic.shared.model.Level
+import dev.atomic.shared.model.Pos
+import dev.atomic.shared.net.ServerMessage
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class MoveReplayTest {
+
+    private val start = GameState.initial(
+        level = Level.rectangular("r", "r", 3, 3),
+        settings = GameSettings(),
+        players = List(2) { Player(index = it, name = "p$it", color = 0xFFFFFFFFL) }
+    )
+
+    @Test
+    fun winningMoveIsReplayedFromPlacementThroughTheExplosion() {
+        // given — P0 is about to explode the corner into P1's only atom
+        val before = play(Pos(0, 0), Pos(1, 0))
+        val after = GameEngine.applyMove(before, Pos(0, 0))
+        assertEquals(0, after.winner)
+
+        // when — the server ends the game with that move
+        val update = ServerMessage.GameOver(after, winnerSeat = 0, lastMove = Pos(0, 0)).toMoveUpdate()
+        val boards = update.replay(before)
+
+        // then — the loaded corner is shown first, the final board last
+        assertEquals(0, update.winnerSeat)
+        assertEquals(2, boards.size)
+        assertEquals(2, boards.first().countAt(Pos(0, 0)))
+        assertEquals(1, boards.first().ownerAt(Pos(1, 0)), "enemy atom must still be visible before the explosion")
+        assertEquals(after.board, boards.last())
+    }
+
+    @Test
+    fun ordinaryMoveDoesNotEndTheGame() {
+        val after = GameEngine.applyMove(start, Pos(0, 0))
+        val update = ServerMessage.GameUpdated(after, lastMove = Pos(0, 0), bySeat = 0).toMoveUpdate()
+
+        assertNull(update.winnerSeat)
+        assertEquals(listOf(after.board), update.replay(start))
+    }
+
+    @Test
+    fun gameOverWithoutTheMoveSnapsToTheFinalBoard() {
+        // given — an older server that doesn't say which move won
+        val before = play(Pos(0, 0), Pos(1, 0))
+        val after = GameEngine.applyMove(before, Pos(0, 0))
+
+        val update = ServerMessage.GameOver(after, winnerSeat = 0).toMoveUpdate()
+
+        assertEquals(listOf(after.board), update.replay(before))
+    }
+
+    @Test
+    fun moveThatDoesNotFitTheKnownStateSnapsInsteadOfThrowing() {
+        // given — the client missed P1's move, so it still thinks it's P1's turn
+        val stale = play(Pos(0, 0))
+        val after = GameEngine.applyMove(play(Pos(0, 0), Pos(1, 0)), Pos(0, 0))
+        val update = MoveUpdate(after, move = Pos(0, 0), winnerSeat = 0)
+
+        assertEquals(listOf(after.board), update.replay(stale))
+        assertEquals(listOf(after.board), update.replay(previous = null))
+    }
+
+    private fun play(vararg moves: Pos): GameState = moves.fold(start, GameEngine::applyMove)
+}

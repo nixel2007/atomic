@@ -56,6 +56,9 @@ import dev.atomic.app.game.ExplodingAtom
 import dev.atomic.app.game.computeExplodingAtoms
 import dev.atomic.app.online.LinkStatus
 import dev.atomic.app.online.MatchClientHolder
+import dev.atomic.app.online.MoveUpdate
+import dev.atomic.app.online.replay
+import dev.atomic.app.online.toMoveUpdate
 import dev.atomic.app.settings.AppSettingsHolder
 import dev.atomic.app.settings.SettingKeys
 import dev.atomic.shared.engine.Board
@@ -114,10 +117,10 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
     var chatSeenCount by remember { mutableIntStateOf(0) }
     val unreadChat by remember { derivedStateOf { (chatLines.size - chatSeenCount).coerceAtLeast(0) } }
 
-    // Animation state for cascades driven by server GameUpdated events.
+    // Animation state for cascades driven by server GameUpdated / GameOver events.
     var displayBoard by remember { mutableStateOf<Board?>(null) }
-    var animating by remember { mutableStateOf(false) }
-    var pendingUpdate by remember { mutableStateOf<ServerMessage.GameUpdated?>(null) }
+    var pendingUpdates by remember { mutableStateOf<List<MoveUpdate>>(emptyList()) }
+    val animating by remember { derivedStateOf { pendingUpdates.isNotEmpty() } }
     var previousState by remember { mutableStateOf<GameState?>(null) }
     var lastMove by remember { mutableStateOf<Pos?>(null) }
     var explodingAtoms by remember { mutableStateOf<List<ExplodingAtom>>(emptyList()) }
@@ -135,7 +138,16 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
         chatSeenCount = 0
         previousState = null
         displayBoard = null
-        pendingUpdate = null
+        pendingUpdates = emptyList()
+        lastMove = null
+        explodingAtoms = emptyList()
+    }
+
+    /** Shows [state] as is, dropping any moves still queued for animation. */
+    fun snapTo(state: GameState) {
+        previousState = state
+        displayBoard = state.board
+        pendingUpdates = emptyList()
         lastMove = null
         explodingAtoms = emptyList()
     }
@@ -166,10 +178,7 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
                     readySeats = emptySet()
                     val watchState = msg.state
                     stage = Stage.Watching(msg.code, msg.maxSeats, watchState)
-                    if (watchState != null) {
-                        previousState = watchState
-                        displayBoard = watchState.board
-                    }
+                    if (watchState != null) snapTo(watchState)
                 }
                 is ServerMessage.RoomList -> {
                     roomList = msg.rooms
@@ -202,8 +211,7 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
                 }
                 is ServerMessage.GameStarted -> {
                     players = msg.state.players
-                    previousState = msg.state
-                    displayBoard = msg.state.board
+                    snapTo(msg.state)
                     val current = stage
                     stage = if (current is Stage.Watching) {
                         current.copy(state = msg.state)
@@ -211,13 +219,8 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
                         Stage.Playing(msg.state)
                     }
                 }
-                is ServerMessage.GameUpdated -> pendingUpdate = msg
-                is ServerMessage.GameOver -> {
-                    pendingUpdate = null
-                    previousState = msg.state
-                    displayBoard = msg.state.board
-                    stage = Stage.GameOver(msg.state, msg.winnerSeat)
-                }
+                is ServerMessage.GameUpdated -> pendingUpdates = pendingUpdates + msg.toMoveUpdate()
+                is ServerMessage.GameOver -> pendingUpdates = pendingUpdates + msg.toMoveUpdate()
                 is ServerMessage.Chat -> {
                     chatLines = (chatLines + ChatLine(
                         seat = msg.fromSeat,
@@ -231,32 +234,30 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
         }
     }
 
-    // Animate each GameUpdated by replaying applyMoveTraced against the
-    // previous state using the server-provided lastMove.
-    LaunchedEffect(pendingUpdate) {
-        val upd = pendingUpdate ?: return@LaunchedEffect
-        val prev = previousState ?: upd.state
-        animating = true
-        val result = GameEngine.applyMoveTraced(prev, upd.lastMove)
-        for ((i, wave) in result.waves.withIndex()) {
+    // Animate confirmed moves one at a time, oldest first. Keyed on the head
+    // of the queue, so a move that arrives mid-cascade waits for its turn
+    // instead of restarting the effect against a stale previousState.
+    LaunchedEffect(pendingUpdates.firstOrNull()) {
+        val upd = pendingUpdates.firstOrNull() ?: return@LaunchedEffect
+        val waves = upd.replay(previousState)
+        for ((i, wave) in waves.withIndex()) {
             displayBoard = wave
-            if (i < result.waves.size - 1) {
-                explodingAtoms = computeExplodingAtoms(wave, prev.level, prev.players)
+            if (i < waves.size - 1) {
+                explodingAtoms = computeExplodingAtoms(wave, upd.state.level, upd.state.players)
                 delay(FRAME_DELAY_MS)
             }
         }
         explodingAtoms = emptyList()
-        lastMove = if (result.waves.size == 1) upd.lastMove else null
+        lastMove = if (waves.size == 1) upd.move else null
         displayBoard = upd.state.board
         previousState = upd.state
         val current = stage
-        stage = if (current is Stage.Watching) {
-            current.copy(state = upd.state)
-        } else {
-            Stage.Playing(upd.state)
+        stage = when {
+            upd.winnerSeat != null -> Stage.GameOver(upd.state, upd.winnerSeat)
+            current is Stage.Watching -> current.copy(state = upd.state)
+            else -> Stage.Playing(upd.state)
         }
-        animating = false
-        pendingUpdate = null
+        pendingUpdates = pendingUpdates.drop(1)
     }
 
     Column(

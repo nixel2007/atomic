@@ -158,8 +158,8 @@ full sealed hierarchy. In short:
 | S → C     | `RoomCreated` / `RoomJoined` | your seat + current players |
 | S → C     | `PlayerJoined` / `PlayerLeft` | lobby deltas |
 | S → C     | `GameStarted` | initial `GameState` when all seated & ready |
-| S → C     | `GameUpdated` | authoritative state after every move |
-| S → C     | `GameOver`    | winning seat |
+| S → C     | `GameUpdated` | authoritative state after every move but the last |
+| S → C     | `GameOver`    | final state, winning seat and the winning move |
 | S → C     | `ErrorMessage`| room-not-found, bad move, etc. |
 
 The server is authoritative: it validates every move through the same

@@ -101,8 +101,12 @@ sealed interface ServerMessage {
     @Serializable
     data class GameUpdated(val state: GameState, val lastMove: Pos, val bySeat: Int) : ServerMessage
 
+    /**
+     * Sent instead of [GameUpdated] for the move that ends the game. [lastMove]
+     * is that move; null when the server predates the field.
+     */
     @Serializable
-    data class GameOver(val state: GameState, val winnerSeat: Int) : ServerMessage
+    data class GameOver(val state: GameState, val winnerSeat: Int, val lastMove: Pos? = null) : ServerMessage
 
     @Serializable
     data class Chat(val fromSeat: Int, val text: String) : ServerMessage

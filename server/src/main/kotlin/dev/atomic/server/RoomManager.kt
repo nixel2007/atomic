@@ -287,7 +287,7 @@ class Room(
             next to next.isOver
         }
         if (isOver) {
-            broadcast(ServerMessage.GameOver(updated, updated.winner!!))
+            broadcast(ServerMessage.GameOver(updated, updated.winner!!, pos))
         } else {
             broadcast(ServerMessage.GameUpdated(updated, pos, seat))
         }
