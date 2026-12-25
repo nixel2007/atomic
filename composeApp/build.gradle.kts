@@ -95,6 +95,8 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Atomic"
             packageVersion = "0.2.0"
+            // jpackage on macOS rejects versions that start with 0.
+            macOS { packageVersion = "1.2.0" }
             includeAllModules = true
         }
     }
