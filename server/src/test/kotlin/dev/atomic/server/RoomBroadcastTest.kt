@@ -9,18 +9,21 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketExtension
 import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.readText
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A socket that is gone but still seated must not affect anyone else. */
+/** One player's dead or slow socket must not keep a message from the others. */
 class RoomBroadcastTest {
 
-    private class FakeSocket : WebSocketSession {
-        val frames = Channel<Frame>(Channel.UNLIMITED)
+    private class FakeSocket(capacity: Int = Channel.UNLIMITED) : WebSocketSession {
+        val frames = Channel<Frame>(capacity)
         override val coroutineContext: CoroutineContext = Dispatchers.Unconfined
         override var masking = false
         override var maxFrameSize = Long.MAX_VALUE
@@ -86,5 +89,25 @@ class RoomBroadcastTest {
         room.leave(0)
 
         assertEquals(listOf(ServerMessage.PlayerLeft::class.simpleName!!), watcher.received())
+    }
+
+    @Test
+    fun leavingDuringABroadcastDoesNotCutItShort() = runBlocking {
+        // given — a broadcast is stuck on the first player's full send queue
+        val slow = FakeSocket(capacity = Channel.RENDEZVOUS)
+        val last = FakeSocket()
+        val room = Room("000000", Level.rectangular("r", "r", 3, 3), GameSettings(), maxSeats = 3)
+        room.admit(Session(slow), "alice")
+        room.admit(Session(guest), "bob")
+        room.admit(Session(last), "carol")
+        val chat = launch(start = CoroutineStart.UNDISPATCHED) { room.chat(0, "hi") }
+
+        // when — the next player leaves before it moves on
+        val leave = launch(start = CoroutineStart.UNDISPATCHED) { room.leave(1) }
+        repeat(2) { slow.frames.receive() }
+        joinAll(chat, leave)
+
+        // then — the last one still gets both messages
+        assertEquals(setOf("Chat", "PlayerLeft"), last.received().toSet())
     }
 }

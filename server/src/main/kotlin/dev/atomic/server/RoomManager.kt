@@ -139,7 +139,8 @@ class Room(
     val isPrivate: Boolean = false
 ) {
     private val mutex = Mutex()
-    private val occupants = mutableMapOf<Int, Occupant>()
+    // Written under [mutex], but broadcasts iterate over it without the lock.
+    private val occupants = ConcurrentHashMap<Int, Occupant>()
     private val spectators = CopyOnWriteArrayList<Session>()
     private var state: GameState? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
