@@ -15,14 +15,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
+
+private val log = LoggerFactory.getLogger("room")
 
 class RoomManager(
     private val maxRooms: Int = 500,
@@ -355,13 +360,29 @@ class Room(
     }
 
     private suspend fun broadcast(message: ServerMessage) {
-        occupants.values.forEach { it.session?.send(message) }
-        spectators.forEach { it.send(message) }
+        occupants.values.forEach { it.session?.sendOrSkip(message) }
+        spectators.forEach { it.sendOrSkip(message) }
     }
 
     private suspend fun broadcastExcept(seat: Int, message: ServerMessage) {
-        occupants.forEach { (s, occ) -> if (s != seat) occ.session?.send(message) }
-        spectators.forEach { it.send(message) }
+        occupants.forEach { (s, occ) -> if (s != seat) occ.session?.sendOrSkip(message) }
+        spectators.forEach { it.sendOrSkip(message) }
+    }
+
+    /**
+     * A socket can die before its own handler calls [disconnect]. That must
+     * neither cut the others off from the message nor fail the player whose
+     * action is being broadcast.
+     */
+    private suspend fun Session.sendOrSkip(message: ServerMessage) {
+        try {
+            send(message)
+        } catch (e: Exception) {
+            // A cancelled channel also throws CancellationException, so only
+            // pass it on when this coroutine is the one being cancelled.
+            currentCoroutineContext().ensureActive()
+            log.info("room {}: skipped a dead socket: {}", code, e.message)
+        }
     }
 
     companion object {
