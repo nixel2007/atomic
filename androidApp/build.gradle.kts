@@ -24,8 +24,8 @@ android {
         // and is standard for new apps as of 2024+.
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.0"
+        versionCode = providers.gradleProperty("app.versionCode").get().toInt()
+        versionName = providers.gradleProperty("app.version").get()
     }
 
     buildFeatures {
