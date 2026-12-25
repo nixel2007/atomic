@@ -56,10 +56,9 @@ import dev.atomic.app.game.ExplodingAtom
 import dev.atomic.app.game.computeExplodingAtoms
 import dev.atomic.app.online.LinkStatus
 import dev.atomic.app.online.MatchClientHolder
-import dev.atomic.app.online.MoveUpdate
 import dev.atomic.app.online.enqueue
+import dev.atomic.app.online.isMissingResult
 import dev.atomic.app.online.replay
-import dev.atomic.app.online.toMoveUpdate
 import dev.atomic.app.settings.AppSettingsHolder
 import dev.atomic.app.settings.SettingKeys
 import dev.atomic.shared.engine.Board
@@ -118,9 +117,9 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
     var chatSeenCount by remember { mutableIntStateOf(0) }
     val unreadChat by remember { derivedStateOf { (chatLines.size - chatSeenCount).coerceAtLeast(0) } }
 
-    // Animation state for cascades driven by server GameUpdated / GameOver events.
+    // Animation state for cascades driven by server GameUpdated events.
     var displayBoard by remember { mutableStateOf<Board?>(null) }
-    var pendingUpdates by remember { mutableStateOf<List<MoveUpdate>>(emptyList()) }
+    var pendingUpdates by remember { mutableStateOf<List<ServerMessage.GameUpdated>>(emptyList()) }
     val animating by remember { derivedStateOf { pendingUpdates.isNotEmpty() } }
     var previousState by remember { mutableStateOf<GameState?>(null) }
     var lastMove by remember { mutableStateOf<Pos?>(null) }
@@ -226,9 +225,12 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
                     stage = stageFor(msg.state)
                 }
                 is ServerMessage.GameUpdated ->
-                    pendingUpdates = pendingUpdates.enqueue(msg.toMoveUpdate(), previousState)
-                is ServerMessage.GameOver ->
-                    pendingUpdates = pendingUpdates.enqueue(msg.toMoveUpdate(), previousState)
+                    pendingUpdates = pendingUpdates.enqueue(msg, previousState)
+                // The winning GameUpdated already leads to the result.
+                is ServerMessage.GameOver -> if (pendingUpdates.isMissingResult(previousState)) {
+                    snapTo(msg.state)
+                    stage = stageFor(msg.state)
+                }
                 is ServerMessage.Chat -> {
                     chatLines = (chatLines + ChatLine(
                         seat = msg.fromSeat,
@@ -259,7 +261,7 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
             }
         }
         explodingAtoms = emptyList()
-        lastMove = if (waves.size == 1) upd.move else null
+        lastMove = if (waves.size == 1) upd.lastMove else null
         displayBoard = upd.state.board
         previousState = upd.state
         stage = stageFor(upd.state)

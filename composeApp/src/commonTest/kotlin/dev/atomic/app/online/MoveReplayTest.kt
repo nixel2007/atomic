@@ -6,9 +6,11 @@ import dev.atomic.shared.engine.GameState
 import dev.atomic.shared.engine.Player
 import dev.atomic.shared.model.Level
 import dev.atomic.shared.model.Pos
-import dev.atomic.shared.net.ServerMessage
+import dev.atomic.shared.net.ServerMessage.GameUpdated
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class MoveReplayTest {
 
@@ -18,95 +20,88 @@ class MoveReplayTest {
         players = List(2) { Player(index = it, name = "p$it", color = 0xFFFFFFFFL) }
     )
 
+    /** P0 explodes the corner into P1's only atom and wins. */
+    private val winningGame = arrayOf(Pos(0, 0), Pos(1, 0), Pos(0, 0))
+
     @Test
     fun winningMoveIsReplayedFromPlacementThroughTheExplosion() {
-        // given — P0 is about to explode the corner into P1's only atom
-        val before = play(Pos(0, 0), Pos(1, 0))
-        val after = GameEngine.applyMove(before, Pos(0, 0))
-        assertEquals(0, after.winner)
+        val win = updateAfter(*winningGame)
+        assertEquals(0, win.state.winner)
 
-        // when — the server confirms that move
-        val boards = ServerMessage.GameUpdated(after, lastMove = Pos(0, 0), bySeat = 0).toMoveUpdate().replay(before)
+        val boards = win.replay(previous = play(Pos(0, 0), Pos(1, 0)))
 
-        // then — the loaded corner is shown first, the final board last
+        // the loaded corner is shown first, the final board last
         assertEquals(2, boards.size)
         assertEquals(2, boards.first().countAt(Pos(0, 0)))
         assertEquals(1, boards.first().ownerAt(Pos(1, 0)), "enemy atom must still be visible before the explosion")
-        assertEquals(after.board, boards.last())
-    }
-
-    @Test
-    fun gameOverAfterTheWinningMoveKeepsTheFinalBoard() {
-        // given — the winning move has already been played out
-        val after = play(Pos(0, 0), Pos(1, 0), Pos(0, 0))
-
-        // when — GameOver follows
-        val update = ServerMessage.GameOver(after, winnerSeat = 0).toMoveUpdate()
-
-        // then — nothing is left to animate
-        assertEquals(listOf(after.board), update.replay(after))
-    }
-
-    @Test
-    fun gameOverWithoutTheMoveSnapsToTheFinalBoard() {
-        // given — an older server that sends GameOver instead of the winning GameUpdated
-        val before = play(Pos(0, 0), Pos(1, 0))
-        val after = GameEngine.applyMove(before, Pos(0, 0))
-
-        val update = ServerMessage.GameOver(after, winnerSeat = 0).toMoveUpdate()
-
-        assertEquals(listOf(after.board), update.replay(before))
+        assertEquals(win.state.board, boards.last())
     }
 
     @Test
     fun moveThatDoesNotFitTheKnownStateSnapsInsteadOfThrowing() {
         // given — the client missed P1's move, so it still thinks it's P1's turn
         val stale = play(Pos(0, 0))
-        val after = play(Pos(0, 0), Pos(1, 0), Pos(0, 0))
-        val update = MoveUpdate(after, move = Pos(0, 0))
+        val update = updateAfter(*winningGame)
 
-        assertEquals(listOf(after.board), update.replay(stale))
-        assertEquals(listOf(after.board), update.replay(previous = null))
+        assertEquals(listOf(update.state.board), update.replay(stale))
+        assertEquals(listOf(update.state.board), update.replay(previous = null))
     }
 
     @Test
     fun moveThatLeadsElsewhereSnapsInsteadOfShowingAWrongCascade() {
         // given — the client is behind, but the move happens to be legal there too
-        val after = play(Pos(0, 0), Pos(1, 0), Pos(0, 0))
+        val update = updateAfter(*winningGame)
 
-        assertEquals(listOf(after.board), MoveUpdate(after, move = Pos(0, 0)).replay(start))
+        assertEquals(listOf(update.state.board), update.replay(start))
     }
 
     @Test
     fun updatesAreQueuedInOrder() {
-        val first = MoveUpdate(play(Pos(0, 0)), move = Pos(0, 0))
-        val second = MoveUpdate(play(Pos(0, 0), Pos(1, 0)), move = Pos(1, 0))
+        val first = updateAfter(Pos(0, 0))
+        val second = updateAfter(Pos(0, 0), Pos(1, 0))
 
-        assertEquals(listOf(first, second), emptyList<MoveUpdate>().enqueue(first, start).enqueue(second, start))
+        assertEquals(listOf(first, second), emptyList<GameUpdated>().enqueue(first, start).enqueue(second, start))
     }
 
     @Test
     fun updateOlderThanTheResultIsIgnored() {
-        // given — the final move and the result overtook an earlier broadcast
-        val late = MoveUpdate(play(Pos(0, 0), Pos(1, 0)), move = Pos(1, 0))
-        val final = play(Pos(0, 0), Pos(1, 0), Pos(0, 0))
-        val queue = emptyList<MoveUpdate>()
-            .enqueue(MoveUpdate(final, move = Pos(0, 0)), start)
-            .enqueue(MoveUpdate(final, move = null), start)
-        assertEquals(2, queue.size)
+        // given — the final move overtook an earlier broadcast
+        val late = updateAfter(Pos(0, 0), Pos(1, 0))
+        val win = updateAfter(*winningGame)
 
-        // then — it can't bring the game back, whether the result is still queued or already shown
-        assertEquals(queue, queue.enqueue(late, start))
-        assertEquals(emptyList(), emptyList<MoveUpdate>().enqueue(late, shown = final))
+        // then — it can't bring the game back, whether the win is still queued or already shown
+        assertEquals(listOf(win), listOf(win).enqueue(late, start))
+        assertEquals(emptyList(), emptyList<GameUpdated>().enqueue(late, shown = win.state))
     }
 
     @Test
     fun updateForAGameThatWasLeftIsIgnored() {
-        // given — the player went back to the lobby while GameOver was on its way
-        val late = MoveUpdate(play(Pos(0, 0), Pos(1, 0), Pos(0, 0)), move = null)
+        assertEquals(emptyList(), emptyList<GameUpdated>().enqueue(updateAfter(*winningGame), shown = null))
+    }
 
-        assertEquals(emptyList(), emptyList<MoveUpdate>().enqueue(late, shown = null))
+    @Test
+    fun resultIsAlreadyKnownFromTheWinningMove() {
+        val win = updateAfter(*winningGame)
+
+        assertFalse(listOf(win).isMissingResult(shown = play(Pos(0, 0), Pos(1, 0))), "still being animated")
+        assertFalse(emptyList<GameUpdated>().isMissingResult(shown = win.state), "already on screen")
+    }
+
+    @Test
+    fun resultIsMissingWhenAnOlderServerSendsOnlyGameOver() {
+        val beforeTheWin = updateAfter(Pos(0, 0), Pos(1, 0))
+
+        assertTrue(emptyList<GameUpdated>().isMissingResult(shown = beforeTheWin.state))
+        assertTrue(listOf(beforeTheWin).isMissingResult(shown = start), "an earlier move is still being animated")
+    }
+
+    @Test
+    fun resultOfAGameThatWasLeftIsNotMissing() {
+        assertFalse(emptyList<GameUpdated>().isMissingResult(shown = null))
     }
 
     private fun play(vararg moves: Pos): GameState = moves.fold(start, GameEngine::applyMove)
+
+    private fun updateAfter(vararg moves: Pos) =
+        GameUpdated(play(*moves), lastMove = moves.last(), bySeat = (moves.size - 1) % 2)
 }
