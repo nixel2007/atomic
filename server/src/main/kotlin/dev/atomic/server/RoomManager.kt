@@ -286,11 +286,8 @@ class Room(
             state = next
             next to next.isOver
         }
-        if (isOver) {
-            broadcast(ServerMessage.GameOver(updated, updated.winner!!, pos))
-        } else {
-            broadcast(ServerMessage.GameUpdated(updated, pos, seat))
-        }
+        broadcast(ServerMessage.GameUpdated(updated, pos, seat))
+        if (isOver) broadcast(ServerMessage.GameOver(updated, updated.winner!!))
         touch()
     }
 

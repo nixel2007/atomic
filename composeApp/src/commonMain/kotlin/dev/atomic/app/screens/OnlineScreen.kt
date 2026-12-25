@@ -57,6 +57,7 @@ import dev.atomic.app.game.computeExplodingAtoms
 import dev.atomic.app.online.LinkStatus
 import dev.atomic.app.online.MatchClientHolder
 import dev.atomic.app.online.MoveUpdate
+import dev.atomic.app.online.enqueue
 import dev.atomic.app.online.replay
 import dev.atomic.app.online.toMoveUpdate
 import dev.atomic.app.settings.AppSettingsHolder
@@ -152,6 +153,16 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
         explodingAtoms = emptyList()
     }
 
+    fun stageFor(state: GameState): Stage {
+        val current = stage
+        val winner = state.winner
+        return when {
+            winner != null -> Stage.GameOver(state, winner)
+            current is Stage.Watching -> current.copy(state = state)
+            else -> Stage.Playing(state)
+        }
+    }
+
     suspend fun playerName(s: Int): String = players.firstOrNull { it.index == s }?.name ?: getString(Res.string.online_seat_fallback, s)
     fun playerColor(s: Int): Long = players.firstOrNull { it.index == s }?.color ?: 0xFFFFFFFFL
 
@@ -212,15 +223,12 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
                 is ServerMessage.GameStarted -> {
                     players = msg.state.players
                     snapTo(msg.state)
-                    val current = stage
-                    stage = if (current is Stage.Watching) {
-                        current.copy(state = msg.state)
-                    } else {
-                        Stage.Playing(msg.state)
-                    }
+                    stage = stageFor(msg.state)
                 }
-                is ServerMessage.GameUpdated -> pendingUpdates = pendingUpdates + msg.toMoveUpdate()
-                is ServerMessage.GameOver -> pendingUpdates = pendingUpdates + msg.toMoveUpdate()
+                is ServerMessage.GameUpdated ->
+                    pendingUpdates = pendingUpdates.enqueue(msg.toMoveUpdate(), previousState)
+                is ServerMessage.GameOver ->
+                    pendingUpdates = pendingUpdates.enqueue(msg.toMoveUpdate(), previousState)
                 is ServerMessage.Chat -> {
                     chatLines = (chatLines + ChatLine(
                         seat = msg.fromSeat,
@@ -245,18 +253,16 @@ fun OnlineScreen(nav: Navigator, customLevel: Level? = null) {
             if (i < waves.size - 1) {
                 explodingAtoms = computeExplodingAtoms(wave, upd.state.level, upd.state.players)
                 delay(FRAME_DELAY_MS)
+                // Leaving the room empties the queue, but this effect is only
+                // cancelled on the next frame and must not bring the game back.
+                if (pendingUpdates.firstOrNull() !== upd) return@LaunchedEffect
             }
         }
         explodingAtoms = emptyList()
         lastMove = if (waves.size == 1) upd.move else null
         displayBoard = upd.state.board
         previousState = upd.state
-        val current = stage
-        stage = when {
-            upd.winnerSeat != null -> Stage.GameOver(upd.state, upd.winnerSeat)
-            current is Stage.Watching -> current.copy(state = upd.state)
-            else -> Stage.Playing(upd.state)
-        }
+        stage = stageFor(upd.state)
         pendingUpdates = pendingUpdates.drop(1)
     }
 

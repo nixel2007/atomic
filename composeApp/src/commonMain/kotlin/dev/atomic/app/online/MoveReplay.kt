@@ -7,22 +7,35 @@ import dev.atomic.shared.model.Pos
 import dev.atomic.shared.net.ServerMessage
 
 /**
- * A server-confirmed move waiting to be shown on the board. [move] is null
- * when the server didn't say which move it was; [winnerSeat] is set when the
- * move ended the game.
+ * A server-confirmed state waiting to be shown on the board. [move] is the
+ * move that led to it, or null when there is nothing to animate.
  */
-internal data class MoveUpdate(val state: GameState, val move: Pos?, val winnerSeat: Int? = null)
+internal data class MoveUpdate(val state: GameState, val move: Pos?)
 
 internal fun ServerMessage.GameUpdated.toMoveUpdate() = MoveUpdate(state, lastMove)
 
-internal fun ServerMessage.GameOver.toMoveUpdate() = MoveUpdate(state, lastMove, winnerSeat)
+/** The winning move itself arrives in the preceding [ServerMessage.GameUpdated]. */
+internal fun ServerMessage.GameOver.toMoveUpdate() = MoveUpdate(state, move = null)
+
+/**
+ * Adds [update] to the queue of moves to show after [shown]. The server
+ * broadcasts moves outside its lock, so an earlier one may arrive after the
+ * result; it is dropped, because nothing can follow a finished game.
+ */
+internal fun List<MoveUpdate>.enqueue(update: MoveUpdate, shown: GameState?): List<MoveUpdate> {
+    val latest = lastOrNull()?.state ?: shown
+    return if (latest?.isOver == true && !update.state.isOver) this else this + update
+}
 
 /**
  * Boards to step through on the way from [previous] to [MoveUpdate.state].
- * Falls back to just the final board when the move is unknown or doesn't fit
- * [previous] — the server's state is authoritative, the replay is cosmetic.
+ * Falls back to just the final board when the move is unknown or doesn't lead
+ * there from [previous] — the server's state is authoritative, the replay is
+ * cosmetic.
  */
 internal fun MoveUpdate.replay(previous: GameState?): List<Board> {
-    if (move == null || previous == null || !GameEngine.isLegalMove(previous, move)) return listOf(state.board)
-    return GameEngine.applyMoveTraced(previous, move).waves
+    val snap = listOf(state.board)
+    if (move == null || previous == null || !GameEngine.isLegalMove(previous, move)) return snap
+    val traced = GameEngine.applyMoveTraced(previous, move)
+    return if (traced.finalState.board == state.board) traced.waves else snap
 }
